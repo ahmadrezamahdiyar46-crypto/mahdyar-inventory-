@@ -1,16 +1,17 @@
 /* Mahdiyar departments, borrowed items, group messages and cloud sync */
 const MAHDIYAR_DEPARTMENTS = {
-  'تبلیغات': {password:'110', email:'tablighat@mahdyar.app'},
-  'رسانه': {password:'315', email:'resaneh@mahdyar.app'},
-  'برق': {password:'118', email:'bargh@mahdyar.app'},
-  'تدارکات': {password:'135', email:'tadarokat@mahdyar.app'},
-  'صوت': {password:'128', email:'sout@mahdyar.app'},
-  'مدیریت': {password:'92', email:'modiriat@mahdyar.app'}
+  'تبلیغات': {email:'tablighat@mahdyar.app'},
+  'رسانه': {email:'resaneh@mahdyar.app'},
+  'برق': {email:'bargh@mahdyar.app'},
+  'تدارکات': {email:'tadarokat@mahdyar.app'},
+  'صوت': {email:'sout@mahdyar.app'},
+  'مدیریت': {email:'ahmadrezamahdiyar46@gmail.com'}
 };
-let currentRole='تبلیغات', cloudClient=null, cloudUser=null, cloudReady=false, sessionPass='';
+let currentRole='تبلیغات', cloudClient=null, cloudUser=null, cloudReady=false, sessionPass='', activeSessionId=null;
 const CLOUD_STORE='mahdiyar_cloud_config_v2';
-const DEFAULT_CLOUD_CONFIG={url:'https://vvyvwfrmyotvnsbrwvlu.supabase.co',anon:'sb_publishable_Mam8ZivE6TAnMFkZVnNoIg_ug96ii7Q'};
-function getCloudConfig(){try{const saved=JSON.parse(localStorage.getItem(CLOUD_STORE)||'null');return saved&&saved.url&&saved.anon?saved:DEFAULT_CLOUD_CONFIG}catch(_){return DEFAULT_CLOUD_CONFIG}}
+const MAHDIYAR_PROJECT_URL='https://pemmcpmwkqxqmgrprajp.supabase.co';
+const DEFAULT_CLOUD_CONFIG={url:MAHDIYAR_PROJECT_URL,anon:'sb_publishable_KHGTw9cUwUAtlKx_g179zw_PujnwOLx'};
+function getCloudConfig(){try{const saved=JSON.parse(localStorage.getItem(CLOUD_STORE)||'null');if(saved&&saved.url===MAHDIYAR_PROJECT_URL&&saved.anon)return saved;return DEFAULT_CLOUD_CONFIG}catch(_){return DEFAULT_CLOUD_CONFIG}}
 function initCloud(){const c=getCloudConfig();cloudClient=null;cloudReady=false;if(!c.url||!c.anon||!window.supabase?.createClient)return false;try{cloudClient=window.supabase.createClient(c.url,c.anon,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});cloudReady=true;return true}catch(e){console.error(e);return false}}
 function showCloudHelp(){alert('راهنمای راه‌اندازی در فایل «راهنمای راه‌اندازی آنلاین و پیامک.txt» داخل ZIP قرار دارد. ابتدا پروژه Supabase بساز، فایل SQL را در SQL Editor اجرا کن، شش کاربر را در Authentication بساز و شناسه هر کاربر را در جدول profiles ثبت کن؛ سپس آدرس پروژه و کلید عمومی را در این قسمت وارد کن.');}
 async function saveCloudSettings(){const url=$('cloudUrl').value.trim().replace(/\/$/,''),anon=$('cloudAnon').value.trim(),status=$('cloudStatus');if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)||!anon){status.textContent='آدرس پروژه و کلید عمومی معتبر را وارد کن.';return}localStorage.setItem(CLOUD_STORE,JSON.stringify({url,anon}));if(!initCloud()){status.textContent='کتابخانه اتصال بارگذاری نشد؛ اینترنت را بررسی و صفحه را تازه‌سازی کن.';return}try{const response=await fetch(url+'/auth/v1/health',{headers:{apikey:anon}});if(!response.ok)throw new Error('پاسخ سرور '+response.status);status.textContent='اتصال به پروژه برقرار شد. حالا از برنامه خارج شو و دوباره با حساب همان بخش و رمز Supabase وارد شو تا همگام‌سازی فعال شود.'}catch(e){status.textContent='ارتباط برقرار نشد: '+(e.message||'آدرس و کلید عمومی را بررسی کن.')}}
@@ -25,9 +26,53 @@ const originalSaveAdminSettings=window.saveAdminSettings;
 window.saveAdminSettings=async function(){await originalSaveAdminSettings();if(cloudClient&&cloudUser&&navigator.onLine&&currentRole==='مدیریت'){try{const {error}=await cloudClient.from('global_settings').upsert({id:true,settings:visualSettings,updated_at:new Date().toISOString()},{onConflict:'id'});if(error)throw error;cloudSyncStatus('تنظیمات ظاهری برای همه گوشی‌ها ذخیره شد.')}catch(e){alert('تنظیمات روی این گوشی ذخیره شد، اما همگام‌سازی سراسری انجام نشد: '+e.message)}}};
 function showDeptContext(){let h=$('deptContext');if(!h){h=document.createElement('div');h.id='deptContext';h.className='notice';$('home')?.insertBefore(h,$('home').children[1]||null)}h.innerHTML=`بخش فعال: <b>${esc(currentRole)}</b>${currentRole==='مدیریت'?`<div style="margin-top:8px"><label>مشاهده و مدیریت اطلاعات بخش</label><select id="adminDeptSelect" onchange="switchDepartment(this.value)">${Object.keys(MAHDIYAR_DEPARTMENTS).filter(x=>x!=='مدیریت').map(x=>`<option ${x===activeDepartment?'selected':''}>${x}</option>`).join('')}</select></div>`:''}`}
 async function switchDepartment(dept){if(currentRole!=='مدیریت'||!MAHDIYAR_DEPARTMENTS[dept])return;activeDepartment=dept;await readAll();if(cloudUser&&navigator.onLine){try{await cloudLoadDepartment()}catch(e){console.warn(e)}}renderAll();showDeptContext();}
-async function loginApp(){const user=$('loginUser').value.trim(),pass=$('loginPass').value,err=$('loginError');const entry=MAHDIYAR_DEPARTMENTS[user],hasCloud=!!(getCloudConfig().url&&getCloudConfig().anon);if(!entry||(!hasCloud&&entry.password!==pass)){err.textContent='نام کاربری یا رمز عبور صحیح نیست.';$('loginPass').value='';return}try{if(window.mahdiyarReady&&!await window.mahdiyarReady)throw window.mahdiyarInitError||new Error('آماده‌سازی ذخیره‌سازی ناموفق بود.');activeDepartment=user==='مدیریت'?'تبلیغات':user;currentRole=user;cloudUser=null;initCloud();if(cloudClient&&navigator.onLine){try{const {data,error}=await cloudClient.auth.signInWithPassword({email:entry.email,password:pass});if(error)throw error;cloudUser=data.user;const profile=await cloudClient.from('profiles').select('department,role').eq('user_id',data.user.id).maybeSingle();if(profile.error)throw profile.error;if(!profile.data)throw new Error('حساب ابری ساخته شده اما دسترسی آن در جدول profiles تعریف نشده است.');if(user!=='مدیریت'&&profile.data.department!==user)throw new Error('این حساب اجازه ورود به این بخش را ندارد.');if(user==='مدیریت'&&profile.data.role!=='admin')throw new Error('این حساب در پایگاه‌داده مدیر کل نیست.');}catch(e){err.textContent='ورود آنلاین ناموفق: '+(e.message||'حساب یا رمز ابری را بررسی کن.');return}}else{if(entry.password!==pass){err.textContent='برای ورود آفلاین، رمز اولیه این گوشی معتبر نیست. هنگام اتصال اینترنت وارد شوید.';return}err.textContent='';}
-if(user==='مدیریت')activeDepartment='تبلیغات';if(cloudUser)await loadGlobalSettings();await readAll();if(cloudUser){try{const found=await cloudLoadDepartment();if(!found)await persist()}catch(e){console.warn(e);cloudSyncStatus('داده محلی بارگذاری شد؛ همگام‌سازی آنلاین نیاز به بررسی دارد.')}}sessionPass=pass;sessionStorage.setItem('mahdiyar_session','ok');sessionStorage.setItem('mahdiyar_department',user);$('loginGate').classList.add('hidden');document.querySelector('header').classList.remove('locked');document.querySelector('main').classList.remove('locked');document.querySelector('nav').classList.remove('locked');document.body.classList.add('app-ready');$('loginPass').value='';err.textContent='';renderAll();showDeptContext();if(user!=='مدیریت'){$('settings').querySelectorAll('button[onclick="openAdmin()"]').forEach(b=>b.style.display='none')}else{$('settings').querySelectorAll('button[onclick="openAdmin()"]').forEach(b=>b.style.display='inline-flex')}await refreshMessages();renderReceived();if(cloudClient&&cloudUser){try{cloudClient.channel('mahdiyar-group-messages').on('postgres_changes',{event:'INSERT',schema:'public',table:'group_messages'},()=>refreshMessages()).subscribe()}catch(_){}}}catch(e){console.error(e);err.textContent='ورود انجام نشد: '+(e.message||'خطای ذخیره‌سازی')}}
-function logoutApp(){sessionStorage.removeItem('mahdiyar_session');sessionStorage.removeItem('mahdiyar_department');if(cloudClient)cloudClient.auth.signOut().catch(()=>{});cloudUser=null;currentRole='';sessionPass='';$('loginGate').classList.remove('hidden');$('welcomeGate').classList.add('hidden');document.querySelector('header').classList.add('locked');document.querySelector('main').classList.add('locked');document.querySelector('nav').classList.add('locked');document.body.classList.remove('app-ready');$('loginUser').value='';$('loginPass').value=''}
+async function startSessionRecord(){
+  if(!cloudClient||!cloudUser)throw new Error('اتصال حساب ابری برای ثبت نشست برقرار نیست.');
+  const {data,error}=await cloudClient.from('app_sessions').insert({user_id:cloudUser.id,department:currentRole,user_email:cloudUser.email||'',status:'فعال'}).select('id').single();
+  if(error)throw error;
+  activeSessionId=data.id;sessionStorage.setItem('mahdiyar_session_id',activeSessionId);
+}
+async function endSessionRecord(){
+  const id=activeSessionId||sessionStorage.getItem('mahdiyar_session_id');
+  if(!id||!cloudClient||!cloudUser)return;
+  const {error}=await cloudClient.from('app_sessions').update({ended_at:new Date().toISOString(),status:'پایان‌یافته'}).eq('id',id).eq('user_id',cloudUser.id);
+  if(error)throw error;
+  activeSessionId=null;sessionStorage.removeItem('mahdiyar_session_id');
+}
+async function loginApp(){
+  const user=$('loginUser').value.trim(),pass=$('loginPass').value,err=$('loginError'),entry=MAHDIYAR_DEPARTMENTS[user];
+  if(!entry){err.textContent='نام کاربری یا رمز عبور صحیح نیست.';$('loginPass').value='';return}
+  if(!navigator.onLine){err.textContent='برای ورود امن، اتصال اینترنت لازم است.';return}
+  if(window.mahdiyarReady&&!await window.mahdiyarReady){err.textContent='آماده‌سازی ذخیره‌سازی ناموفق بود.';return}
+  try{
+    const cfg=getCloudConfig();if(!cfg.url||!cfg.anon){err.textContent='اتصال Supabase تنظیم نشده است. مدیر باید کلید عمومی همان پروژه را در پنل مدیریت وارد کند.';return}
+    if(!initCloud())throw new Error('کتابخانه یا تنظیمات Supabase آماده نیست.');
+    currentRole=user;activeDepartment=user==='مدیریت'?'تبلیغات':user;cloudUser=null;
+    const {data,error}=await cloudClient.auth.signInWithPassword({email:entry.email,password:pass});if(error)throw error;cloudUser=data.user;
+    const {data:profile,error:profileError}=await cloudClient.from('profiles').select('department,role').eq('user_id',data.user.id).maybeSingle();
+    if(profileError)throw profileError;
+    if(!profile||profile.department!==user)throw new Error('دسترسی این حساب در جدول profiles درست تعریف نشده است.');
+    if(user==='مدیریت'&&profile.role!=='admin')throw new Error('این حساب در پایگاه‌داده مدیر کل نیست.');
+    if(user!=='مدیریت'&&profile.role==='admin')throw new Error('نقش این حساب با بخش انتخاب‌شده مطابقت ندارد.');
+    await startSessionRecord();
+    if(user==='مدیریت')activeDepartment='تبلیغات';
+    await loadGlobalSettings();await readAll();
+    try{const found=await cloudLoadDepartment();if(!found)await persist()}catch(e){console.warn(e);cloudSyncStatus('داده محلی بارگذاری شد؛ همگام‌سازی آنلاین نیاز به بررسی دارد.')}
+    sessionPass=pass;sessionStorage.setItem('mahdiyar_session','ok');sessionStorage.setItem('mahdiyar_department',user);
+    $('loginGate').classList.add('hidden');document.querySelector('header').classList.remove('locked');document.querySelector('main').classList.remove('locked');document.querySelector('nav').classList.remove('locked');document.body.classList.add('app-ready');
+    $('loginPass').value='';err.textContent='';renderAll();showDeptContext();
+    $('settings').querySelectorAll('button[onclick="openAdmin()"]' ).forEach(b=>b.style.display=user==='مدیریت'?'inline-flex':'none');
+    await refreshMessages();renderReceived();
+    try{cloudClient.channel('mahdiyar-group-messages').on('postgres_changes',{event:'INSERT',schema:'public',table:'group_messages'},()=>refreshMessages()).subscribe()}catch(_){}
+  }catch(e){console.error(e);if(activeSessionId&&cloudUser){try{await endSessionRecord()}catch(_){}}if(cloudClient){try{await cloudClient.auth.signOut()}catch(_){}}cloudUser=null;activeSessionId=null;sessionStorage.removeItem('mahdiyar_session_id');err.textContent='ورود انجام نشد: '+(e.message||'اطلاعات ورود یا دسترسی پایگاه‌داده را بررسی کن.')}
+}
+async function logoutApp(){
+  try{await endSessionRecord()}catch(e){console.warn('Session close failed:',e);cloudSyncStatus('خروج انجام شد، اما ثبت زمان خروج در سرور ناموفق بود.')}
+  sessionStorage.removeItem('mahdiyar_session');sessionStorage.removeItem('mahdiyar_department');sessionStorage.removeItem('mahdiyar_session_id');
+  if(cloudClient){try{await cloudClient.auth.signOut()}catch(_){}}
+  cloudUser=null;currentRole='';sessionPass='';activeSessionId=null;
+  $('loginGate').classList.remove('hidden');$('welcomeGate').classList.add('hidden');document.querySelector('header').classList.add('locked');document.querySelector('main').classList.add('locked');document.querySelector('nav').classList.add('locked');document.body.classList.remove('app-ready');$('loginUser').value='';$('loginPass').value='';
+}
 function openReceivedForm(){$('rName').value='';$('rPerson').value='';$('rPhone').value='';$('rQty').value=1;$('rOut').value=today();$('rDue').value=today();$('rNote').value='';$('receivedForm').classList.remove('hidden')}
 async function saveReceived(){const name=$('rName').value.trim(),person=$('rPerson').value.trim(),qty=Number($('rQty').value);if(!name||!person||qty<1)return alert('نام وسیله، امانت‌دهنده و تعداد را کامل کن.');receivedLoans.unshift({id:uid(),name,person,phone:$('rPhone').value.trim(),qty,out:$('rOut').value,due:$('rDue').value,note:$('rNote').value,returned:false,created:today()});await persist();$('receivedForm').classList.add('hidden');renderReceived()}
 async function returnReceived(id){const x=receivedLoans.find(v=>v.id===id);if(x&&confirm('بازگشت این وسیله به امانت‌دهنده ثبت شود؟')){x.returned=true;x.returnDate=today();await persist();renderReceived()}}
@@ -40,7 +85,22 @@ async function sendBulkSms(){const nums=$('smsRecipients').value.replace(/[۰-۹
 function fillSmsReport(){const total=items.reduce((s,x)=>s+Number(x.qty||0),0),loaned=loans.filter(x=>!x.returned).reduce((s,x)=>s+Number(x.qty||0),0),borrowed=receivedLoans.filter(x=>!x.returned).reduce((s,x)=>s+Number(x.qty||0),0);$('smsBody').value=`گزارش ${currentRole} | گروه جهادی مهدیار\nتاریخ: ${faDate(today())}\nتعداد اقلام: ${fa(items.length)}\nمجموع تعداد موجودی: ${fa(total)}\nامانت داده‌شده فعال: ${fa(loaned)}\nامانت گرفته‌شده فعال: ${fa(borrowed)}`}
 function renderSmsHistory(){const el=$('smsHistory');if(!el)return;const h=smsLogList();if(h.length)el.textContent='آخرین درخواست: '+new Date(h[0].created_at).toLocaleString('fa-IR')+' · '+h[0].numbers.join('، ')}
 const oldShowPage=window.showPage;window.showPage=function(p){oldShowPage(p);if(p==='received')renderReceived();if(p==='communications'){refreshMessages();renderSmsHistory()}};
-window.unlockAdmin=function(){if(currentRole!=='مدیریت'){$('adminLockError').textContent='فقط حساب مدیریت به این پنل دسترسی دارد.';return}if($('adminPassword').value!==sessionPass){$('adminLockError').textContent='رمز مدیر صحیح نیست.';return}$('adminLock').classList.add('hidden');$('adminGate').classList.remove('hidden');$('admTheme').value=visualSettings.theme;$('admAccent').value=visualSettings.accent;$('admFont').value=visualSettings.font;$('admSize').value=visualSettings.size;$('admMotion').checked=visualSettings.motion;$('admWelcomeTitle').value=visualSettings.welcomeTitle;$('admWelcomeSubtitle').value=visualSettings.welcomeSubtitle;$('admAppTitle').value=visualSettings.appTitle;$('admAppSubtitle').value=visualSettings.appSubtitle;document.querySelectorAll('[data-nav]').forEach(x=>x.checked=visualSettings.nav[x.dataset.nav]!==false);$('admCategories').value=(window.mahdiyarCategories||categories).join('\n');$('admOwnerPhone').value=visualSettings.ownerPhone||'';const c=getCloudConfig();$('cloudUrl').value=c.url||'';$('cloudAnon').value=c.anon||''};
+async function refreshSessionHistory(){
+  const box=$('sessionHistoryList');if(!box)return;
+  if(!cloudClient||!cloudUser||currentRole!=='مدیریت'){box.innerHTML='<div class="empty">برای مشاهده سوابق، با حساب مدیر کل و اتصال اینترنت وارد شو.</div>';return}
+  box.innerHTML='<div class="muted">در حال دریافت سوابق نشست‌ها...</div>';
+  try{
+    const {data,error}=await cloudClient.from('app_sessions').select('id,department,user_email,started_at,ended_at,status').order('started_at',{ascending:false}).limit(200);
+    if(error)throw error;
+    box.innerHTML=(data||[]).length?data.map(s=>{
+      const started=s.started_at?new Date(s.started_at).toLocaleString('fa-IR'):'—';
+      const ended=s.ended_at?new Date(s.ended_at).toLocaleString('fa-IR'):'هنوز ثبت نشده';
+      const active=s.status==='فعال';
+      return `<div class="item"><div class="grow"><b>${esc(s.department||'—')} · ${esc(s.user_email||'بدون ایمیل')}</b><div class="muted">ورود: ${esc(started)}</div><div class="muted">خروج: ${esc(ended)}</div><span class="pill ${active?'green':'red'}">${esc(s.status||'نامشخص')}</span></div></div>`;
+    }).join(''):'<div class="empty">هنوز سابقه نشستی ثبت نشده است.</div>';
+  }catch(e){box.innerHTML='<div class="empty">دریافت سوابق ناموفق بود: '+esc(e.message||'خطای نامشخص')+'</div>'}
+}
+window.unlockAdmin=async function(){if(currentRole!=='مدیریت'){$('adminLockError').textContent='فقط حساب مدیریت به این پنل دسترسی دارد.';return}if($('adminPassword').value!==sessionPass){$('adminLockError').textContent='رمز مدیر صحیح نیست.';return}$('adminLock').classList.add('hidden');$('adminGate').classList.remove('hidden');$('admTheme').value=visualSettings.theme;$('admAccent').value=visualSettings.accent;$('admFont').value=visualSettings.font;$('admSize').value=visualSettings.size;$('admMotion').checked=visualSettings.motion;$('admWelcomeTitle').value=visualSettings.welcomeTitle;$('admWelcomeSubtitle').value=visualSettings.welcomeSubtitle;$('admAppTitle').value=visualSettings.appTitle;$('admAppSubtitle').value=visualSettings.appSubtitle;document.querySelectorAll('[data-nav]').forEach(x=>x.checked=visualSettings.nav[x.dataset.nav]!==false);$('admCategories').value=(window.mahdiyarCategories||categories).join('\n');$('admOwnerPhone').value=visualSettings.ownerPhone||'';const c=getCloudConfig();$('cloudUrl').value=c.url||'';$('cloudAnon').value=c.anon||'';await refreshSessionHistory()};
 window.openAdmin=function(){if(currentRole!=='مدیریت')return alert('فقط مدیر کل به پنل مدیریت دسترسی دارد.');$('adminPassword').value='';$('adminLockError').textContent='';$('adminLock').classList.remove('hidden')};
 window.addEventListener('online',()=>{if(cloudUser)persist().catch(console.warn);refreshMessages()});
 initCloud();
